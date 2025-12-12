@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Petualangan Belajar Bahasa Indonesia</title>
+    <!-- Memuat Tailwind CSS untuk styling responsif dan menarik -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Memuat ikon Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;800&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #f0f9ff 0%, #cbe8ff 100%);
+        }
+
+        .card-shadow {
+            box-shadow: 0 10px 25px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        .choice-button {
+            transition: all 0.2s;
+        }
+
+        .choice-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Styling Modal Notifikasi Baru */
+        .modal-success {
+            background-color: #ecfdf5;
+            /* green-50 */
+            border: 4px solid #34d399;
+            /* green-400 */
+        }
+
+        .modal-error {
+            background-color: #fef2f2;
+            /* red-50 */
+            border: 4px solid #f87171;
+            /* red-400 */
+        }
+
+        /* Animasi Kunci (Hati-hati, ini bisa menyebabkan Cumulative Layout Shift jika tidak diisolasi) */
+        @keyframes pulse-success {
+            0% {
+                transform: scale(1);
+                opacity: 0.5;
+            }
+
+            50% {
+                transform: scale(1.1);
+                opacity: 1;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .animate-success {
+            animation: pulse-success 0.4s ease-out;
+        }
+
+        @keyframes shake {
+
+            0%,
+            100% {
+                transform: translateX(0);
+            }
+
+            10%,
+            30%,
+            50%,
+            70%,
+            90% {
+                transform: translateX(-5px);
+            }
+
+            20%,
+            40%,
+            60%,
+            80% {
+                transform: translateX(5px);
+            }
+        }
+
+        .animate-error {
+            animation: shake 0.5s;
+        }
+    </style>
+</head>
+
+<body class="min-h-screen flex flex-col items-center p-4 md:p-8">
+
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        // import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"; // Dicoment agar tidak terlalu banyak log
+
+        let app, db, auth;
+        let userId = null;
+        const HIGH_SCORE_COLLECTION = 'highscores';
+        const HIGH_SCORE_DOC = 'quiz_score';
+        let currentHighScore = 0;
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        /**
+         * Mengambil path dokumen untuk high score (data privat).
+         * @returns {object} Referensi dokumen Firestore.
+         */
+        const getHighScoreDocRef = () => {
+            if (!db || !userId) return null;
+            // Path: /artifacts/{appId}/users/{userId}/highscores/quiz_score
+            return doc(db, 'artifacts', appId, 'users', userId, HIGH_SCORE_COLLECTION, HIGH_SCORE_DOC);
+        };
+
+        /**
+         * Menginisialisasi Firebase dan Autentikasi.
+         */
+        const initializeFirebase = async () => {
+            if (!firebaseConfig) {
+                console.error("Firebase config tidak ditemukan.");
+                return;
+            }
+            try {
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Autentikasi
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                // Listener status autentikasi
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        // Mulai mendengarkan high score setelah autentikasi
+                        listenToHighScore();
+                    } else {
+                        userId = null;
+                    }
+                });
+
+            } catch (error) {
+                console.error("Gagal inisialisasi Firebase atau Autentikasi:", error);
+            }
+        };
+
+        /**
+         * Mendengarkan high score secara real-time.
+         */
+        const listenToHighScore = () => {
+            const ref = getHighScoreDocRef();
+            if (!ref) return;
+
+            onSnapshot(ref, (docSnap) => {
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    currentHighScore = data.score || 0;
+                } else {
+                    currentHighScore = 0;
+                }
+                document.getElementById('high-score-display').textContent = `Skor Tertinggi: ${currentHighScore}`;
+                window.currentHighScore = currentHighScore; // Simpan di window untuk diakses logic game
+            }, (error) => {
+                console.error("Gagal mendengarkan High Score:", error);
+            });
+        };
+
+        /**
+         * Menyimpan skor baru jika lebih tinggi dari skor tertinggi saat ini.
+         * @param {number} newScore - Skor yang baru didapatkan.
+         */
+        window.saveHighScore = async (newScore) => {
+            if (newScore <= window.currentHighScore) {
+                return;
+            }
+            if (!db || !userId) {
+                console.error("Database atau User ID belum siap.");
+                return;
+            }
+
+            const ref = getHighScoreDocRef();
+            if (!ref) return;
+
+            try {
+                await setDoc(ref, { score: newScore });
+            } catch (error) {
+                console.error("Gagal menyimpan High Score:", error);
+            }
+        };
+
+        initializeFirebase();
+    </script>
+
+    <!-- Header & Info Pengguna -->
+    <header class="w-full max-w-6xl text-center mb-6">
+        <h1 class="text-3xl font-extrabold text-blue-800 mb-1">Petualangan Belajar Bahasa Indonesia</h1>
+        <p class="text-sm text-blue-600 mb-4">Pilih Bab pelajaran untuk memulai tantangan!</p>
+        <div class="flex justify-center text-xs text-gray-600">
+            <!-- Hanya Skor Tertinggi yang ditampilkan -->
+            <span id="high-score-display" class="bg-yellow-100 px-2 py-1 rounded-full font-bold">Skor Tertinggi:
+                0</span>
+        </div>
+    </header>
+
+    <!-- Kontainer Utama Aplikasi -->
+    <main id="app-container"
+        class="w-full max-w-6xl bg-white p-6 md:p-10 rounded-3xl card-shadow flex flex-col items-center min-h-[500px]">
+
+        <!-- Layar Game akan dimasukkan di sini oleh JavaScript -->
+        <div id="game-screen" class="w-full flex flex-col items-center">
+            <!-- Konten awal/memuat -->
+            <div class="text-center p-8">
+                <div
+                    class="w-12 h-12 border-4 border-blue-500 border-t-transparent border-solid rounded-full animate-spin mx-auto mb-4">
+                </div>
+                <p class="text-gray-500">Memuat game...</p>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Modal untuk pesan, error, atau instruksi -->
+    <div id="modal-container"
+        class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div id="modal-content"
+            class="bg-white p-6 rounded-xl shadow-2xl max-w-sm w-full text-center transform scale-100 transition-transform duration-300">
+            <div id="modal-icon" class="text-4xl mb-3 text-blue-500"></div>
+            <h3 id="modal-title" class="text-xl font-bold mb-2 text-gray-800"></h3>
+            <p id="modal-message" class="text-gray-600 mb-4"></p>
+            <button id="modal-close-button"
+                class="px-6 py-2 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition">OK</button>
+        </div>
+    </div>
+
+
+    <!-- Logika Aplikasi (JavaScript) -->
+    <script>
+        // Data Game berdasarkan Bab 1 s.d. Bab 8
+        const GAME_DATA = {
+            // Bab 1: Bunyi Apa?
+            TEBAK_BUNYI: [
+                { id: 1, soundText: "Duk! Duk! Duk!", correct: "Bola", options: ["Batu", "Buku", "Bola"] },
+                { id: 2, soundText: "Pyik! Lyik! Pyik!", correct: "Anak Ayam", options: ["Motor", "Anak Ayam", "Kucing"] },
+                { id: 3, soundText: "Meong! Meong!", correct: "Kucing", options: ["Anjing", "Kucing", "Burung"] },
+                { id: 4, soundText: "Cing! Cing! Cing!", correct: "Gelas Kaca", options: ["Pintu", "Sendok", "Gelas Kaca"] },
+                { id: 5, soundText: "Nguuuung!", correct: "Motor", options: ["Motor", "Buku", "Air"] },
+            ],
+            // Bab 1: Membaca (Kata 'B-')
+            TEBAK_KATA: [
+                { id: 6, image: "⚽", correct: "bola", options: ["batu", "biru", "bola"] },
+                { id: 7, image: "📘", correct: "buku", options: ["baju", "buku", "bola"] },
+                { id: 8, image: "👖", correct: "baju", options: ["biru", "batu", "baju"] },
+                { id: 9, image: "🔵", correct: "biru", options: ["batu", "biru", "buku"] },
+                { id: 10, image: "🗿", correct: "batu", options: ["bola", "batu", "baju"] },
+            ],
+            // Bab 2: Ayo, Bermain! (Suku Kata 'H-' dan 'C-')
+            TEBAK_SUKU_KATA_H_C: [
+                { id: 11, image: "🟢", correct: "hijau", options: ["hati", "hujan", "hijau"] },
+                { id: 12, image: "🌶️", correct: "cabai", options: ["cecak", "cabai", "hati"] },
+                { id: 13, image: "❤️", correct: "hati", options: ["hujan", "cabai", "hati"] },
+                { id: 14, image: "🌧️", correct: "hujan", options: ["cecak", "hati", "hujan"] },
+                { id: 15, image: "🦎", correct: "cecak", options: ["cabai", "cecak", "hijau"] },
+            ],
+            // Bab 3: Awas Kuman! (Suku Kata 'K-')
+            TEBAK_SUKU_KATA_K: [
+                { id: 16, image: "🐴", correct: "kuda", options: ["kita", "kotak", "kuda"] },
+                { id: 17, image: "📦", correct: "kotak", options: ["kelapa", "kotak", "kaca"] },
+                { id: 18, image: "🥥", correct: "kelapa", options: ["kuda", "kita", "kelapa"] },
+                { id: 19, image: "🪞", correct: "kaca", options: ["kotak", "kaca", "kita"] },
+                { id: 20, image: "🫂", correct: "kita", options: ["kaca", "kuda", "kita"] },
+            ],
+            // Bab 4: Aku Bisa! (Suku Kata 'L-')
+            TEBAK_SUKU_KATA_L: [
+                { id: 21, image: "🕷️", correct: "laba-laba", options: ["laba-laba", "lebah", "lalat"] },
+                { id: 22, image: "🐝", correct: "lebah", options: ["lalat", "lebah", "lutung"] },
+                { id: 23, image: "🏃", correct: "lari", options: ["lari", "lompat", "lupa"] },
+                { id: 24, image: "👅", correct: "lidah", options: ["leher", "lidah", "lutut"] },
+                { id: 25, image: "🪰", correct: "lalat", options: ["lalat", "lari", "laba"] },
+            ],
+            // Bab 5: Teman Baru (Suku Kata 'M-')
+            TEBAK_SUKU_KATA_M: [
+                { id: 26, image: "🚗", correct: "mobil", options: ["mobil", "motor", "macan"] },
+                { id: 27, image: "☀️", correct: "matahari", options: ["matahari", "malam", "madu"] },
+                { id: 28, image: "🔴", correct: "merah", options: ["merah", "melati", "meja"] },
+                { id: 29, image: "👄", correct: "mulut", options: ["mulut", "muka", "murah"] },
+                { id: 30, image: "🥛", correct: "minum", options: ["makan", "minum", "minta"] },
+            ],
+            // Bab 6: Temanku Berbeda (Suku Kata 'G-')
+            TEBAK_SUKU_KATA_G: [
+                { id: 31, image: "🐘", correct: "gajah", options: ["gajah", "gagak", "garpu"] },
+                { id: 32, image: "🦷", correct: "gigi", options: ["gigi", "gula", "gila"] },
+                { id: 33, image: "🐙", correct: "gurita", options: ["gurita", "guru", "gusi"] },
+                { id: 34, image: "🦍", correct: "gorila", options: ["gol", "gorila", "gosok"] },
+                { id: 35, image: "👩‍🏫", correct: "guru", options: ["guru", "garam", "gigi"] },
+            ],
+            // Bab 7: Aku Ingin (Kata 'S-' & Uang)
+            TEBAK_BAB_7: [
+                { id: 36, image: "🥛", correct: "susu", options: ["susu", "sapi", "sate"] },
+                { id: 37, image: "🐮", correct: "sapi", options: ["sapi", "suka", "satu"] },
+                { id: 38, image: "🪙", correct: "uang logam", options: ["uang logam", "uang kertas", "batu"] },
+                { id: 39, image: "💵", correct: "uang kertas", options: ["uang kertas", "uang logam", "daun"] },
+                { id: 40, image: "👞", correct: "sepatu", options: ["sepatu", "sendal", "sapi"] }
+            ],
+            // Bab 8: Di Sekitar Rumah (Arah & Profesi)
+            TEBAK_BAB_8: [
+                { id: 41, image: "👮‍♂️", correct: "polisi", options: ["polisi", "satpam", "pilot"] },
+                { id: 42, image: "🛡️", correct: "satpam", options: ["satpam", "dokter", "guru"] },
+                { id: 43, image: "⬅️", correct: "kiri", options: ["kiri", "kanan", "atas"] },
+                { id: 44, image: "➡️", correct: "kanan", options: ["kanan", "kiri", "bawah"] },
+                { id: 45, image: "⬆️", correct: "atas", options: ["atas", "bawah", "dalam"] }
+            ]
+        };
+
+        // State Game
+        let gameState = {
+            currentScreen: 'start',
+            currentLevel: 0,
+            currentQuizSet: null,
+            score: 0,
+            lives: 3,
+            gameProgress: [], // Melacak soal yang sudah dijawab
+        };
+
+        // State Sesi Kuis
+        let currentQuizSessionSets = []; // Daftar set yang akan dimainkan dalam sesi ini
+        let currentSetIndex = 0; // Index set kuis saat ini
+
+        const appContainer = document.getElementById('app-container');
+        const gameScreen = document.getElementById('game-screen');
+        const modalContainer = document.getElementById('modal-container');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+        const modalIcon = document.getElementById('modal-icon');
+        const modalContent = document.getElementById('modal-content');
+        const modalCloseButton = document.getElementById('modal-close-button');
+
+        // --- Utils dan UI Logic ---
+
+        /**
+         * Menampilkan Modal Kustom.
+         */
+        const showModal = (title, message, icon, iconColor, onClose, customClass = '') => {
+            modalTitle.textContent = title;
+            modalMessage.innerHTML = message;
+            modalIcon.innerHTML = `<i data-lucide="${icon}" class="w-10 h-10 mx-auto ${iconColor}"></i>`;
+
+            // 1. Reset base classes (termasuk default scale-100)
+            modalContent.className = 'bg-white p-6 rounded-xl shadow-2xl max-w-sm w-full text-center transform scale-100 transition-transform duration-300';
+
+            // 2. Tambahkan kelas kustom (MENGATASI KESALAHAN InvalidCharacterError)
+            if (customClass) {
+                // Memecah string kelas yang dipisahkan spasi menjadi array kelas individual
+                const classesToAdd = customClass.split(' ').filter(c => c.length > 0);
+                // Menambahkan semua kelas menggunakan operator spread
+                modalContent.classList.add(...classesToAdd);
+
+                // 3. Tambahkan kelas animasi yang spesifik
+                if (customClass.includes('modal-success')) {
+                    modalContent.classList.add('animate-success');
+                } else if (customClass.includes('modal-error')) {
+                    // Hanya menambahkan animate-error jika modal-error ada
+                    modalContent.classList.add('animate-error');
+                }
+            }
+
+            lucide.createIcons();
+            modalContainer.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+
+            modalCloseButton.onclick = null;
+            modalCloseButton.onclick = () => {
+                modalContainer.classList.add('hidden');
+                document.body.style.overflow = '';
+                if (onClose) onClose();
+            };
+        };
+
+        /**
+         * Mengocok array.
+         */
+        const shuffleArray = (array) => {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        };
+
+        /**
+         * Merender ikon status game.
+         */
+        const renderStatusBar = () => {
+            const hearts = Array(gameState.lives).fill(
+                '<i data-lucide="heart" class="w-6 h-6 fill-red-500 text-red-500 inline-block mx-0.5"></i>'
+            ).join('');
+            const emptyHearts = Array(3 - gameState.lives).fill(
+                '<i data-lucide="heart" class="w-6 h-6 text-red-300 inline-block mx-0.5"></i>'
+            ).join('');
+
+            return `
+                <div class="flex justify-between w-full mb-6 p-3 bg-white rounded-xl shadow-inner border-b-4 border-blue-200">
+                    <div class="flex items-center text-lg font-bold text-blue-700">
+                        <i data-lucide="award" class="w-6 h-6 mr-2 text-yellow-500 fill-yellow-500"></i>
+                        Skor: <span id="current-score" class="ml-1">${gameState.score}</span>
+                    </div>
+                    <div class="flex items-center text-lg font-bold">
+                        ${hearts}${emptyHearts}
+                    </div>
+                </div>
+            `;
+        };
+
+        // --- Game Screens ---
+
+        /**
+         * Memulai Sesi Kuis.
+         */
+        const startQuizSession = (quizSetNames) => {
+            gameState.score = 0;
+            gameState.lives = 3;
+            currentQuizSessionSets = quizSetNames;
+            currentSetIndex = 0;
+
+            startGame(currentQuizSessionSets[currentSetIndex]);
+        };
+
+        /**
+         * Memulai Game baru (satu set kuis).
+         */
+        const startGame = (quizSet) => {
+            gameState.currentQuizSet = quizSet;
+            gameState.currentLevel = 0;
+            gameState.gameProgress = shuffleArray([...GAME_DATA[quizSet]]);
+            gameState.currentScreen = 'quiz';
+            renderQuizScreen();
+        };
+
+        /**
+         * Merender Layar Utama (Start Screen) dengan pilihan Bab.
+         */
+        const renderStartScreen = () => {
+            gameScreen.innerHTML = `
+                <div class="text-center p-4 w-full">
+                    <i data-lucide="book-open-check" class="w-20 h-20 text-blue-500 mx-auto mb-4"></i>
+                    <h2 class="text-3xl font-extrabold text-gray-800 mb-6">Pilih Bab Pelajaran</h2>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
+                        <!-- Pilihan Bab 1 -->
+                        <div class="p-4 bg-blue-50 rounded-2xl border-4 border-blue-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-blue-800 mb-1">Bab 1: 'B'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Bunyi & Kata 'B'.</p>
+                            <button class="w-full px-3 py-1 bg-blue-600 text-white text-sm font-bold rounded-lg hover:bg-blue-700 transition choice-button"
+                                onclick="window.startBab1()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 2 -->
+                        <div class="p-4 bg-green-50 rounded-2xl border-4 border-green-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-green-800 mb-1">Bab 2: 'H & C'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Suku Kata 'ha, ca'.</p>
+                            <button class="w-full px-3 py-1 bg-green-600 text-white text-sm font-bold rounded-lg hover:bg-green-700 transition choice-button"
+                                onclick="window.startBab2()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 3 -->
+                        <div class="p-4 bg-red-50 rounded-2xl border-4 border-red-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-red-800 mb-1">Bab 3: 'K'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Kata 'ka, ki, ku'.</p>
+                            <button class="w-full px-3 py-1 bg-red-600 text-white text-sm font-bold rounded-lg hover:bg-red-700 transition choice-button"
+                                onclick="window.startBab3()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 4 -->
+                        <div class="p-4 bg-purple-50 rounded-2xl border-4 border-purple-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-purple-800 mb-1">Bab 4: 'L'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Kata 'la, li, lu'.</p>
+                            <button class="w-full px-3 py-1 bg-purple-600 text-white text-sm font-bold rounded-lg hover:bg-purple-700 transition choice-button"
+                                onclick="window.startBab4()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 5 -->
+                        <div class="p-4 bg-orange-50 rounded-2xl border-4 border-orange-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-orange-800 mb-1">Bab 5: 'M'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Kata 'ma, mi, mu'.</p>
+                            <button class="w-full px-3 py-1 bg-orange-600 text-white text-sm font-bold rounded-lg hover:bg-orange-700 transition choice-button"
+                                onclick="window.startBab5()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 6 -->
+                        <div class="p-4 bg-cyan-50 rounded-2xl border-4 border-cyan-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-cyan-800 mb-1">Bab 6: 'G'</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Kata 'ga, gi, gu'.</p>
+                            <button class="w-full px-3 py-1 bg-cyan-600 text-white text-sm font-bold rounded-lg hover:bg-cyan-700 transition choice-button"
+                                onclick="window.startBab6()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 7 -->
+                        <div class="p-4 bg-rose-50 rounded-2xl border-4 border-rose-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-rose-800 mb-1">Bab 7: 'S' & Uang</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Kata 'S' & Uang.</p>
+                            <button class="w-full px-3 py-1 bg-rose-600 text-white text-sm font-bold rounded-lg hover:bg-rose-700 transition choice-button"
+                                onclick="window.startBab7()">Mulai</button>
+                        </div>
+
+                        <!-- Pilihan Bab 8 -->
+                        <div class="p-4 bg-indigo-50 rounded-2xl border-4 border-indigo-400 card-shadow hover:shadow-lg transition">
+                            <h3 class="text-md font-bold text-indigo-800 mb-1">Bab 8: Sekitar</h3>
+                            <p class="text-gray-600 mb-2 text-xs">Arah & Profesi.</p>
+                            <button class="w-full px-3 py-1 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 transition choice-button"
+                                onclick="window.startBab8()">Mulai</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            lucide.createIcons();
+            // Pasang fungsi global
+            window.startBab1 = () => startQuizSession(['TEBAK_BUNYI', 'TEBAK_KATA']);
+            window.startBab2 = () => startQuizSession(['TEBAK_SUKU_KATA_H_C']);
+            window.startBab3 = () => startQuizSession(['TEBAK_SUKU_KATA_K']);
+            window.startBab4 = () => startQuizSession(['TEBAK_SUKU_KATA_L']);
+            window.startBab5 = () => startQuizSession(['TEBAK_SUKU_KATA_M']);
+            window.startBab6 = () => startQuizSession(['TEBAK_SUKU_KATA_G']);
+            window.startBab7 = () => startQuizSession(['TEBAK_BAB_7']);
+            window.startBab8 = () => startQuizSession(['TEBAK_BAB_8']); // Sesi Baru
+        };
+
+
+        /**
+         * Merender layar kuis.
+         */
+        const renderQuizScreen = () => {
+            const currentQuiz = gameState.gameProgress[gameState.currentLevel];
+
+            let quizTitle = "Tebak Kata";
+            let questionContent = "";
+            let questionHint = "";
+
+            switch (gameState.currentQuizSet) {
+                case 'TEBAK_BUNYI':
+                    quizTitle = "Bab 1: Tebak Bunyi";
+                    questionContent = `<div class="text-6xl font-extrabold text-blue-800 p-8 bg-blue-50 rounded-xl mb-6 border-4 border-blue-200 shadow-lg">${currentQuiz.soundText}</div>`;
+                    questionHint = "Bunyi benda/hewan apakah ini?";
+                    break;
+                case 'TEBAK_KATA':
+                    quizTitle = "Bab 1: Kata 'B-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang tepat untuk gambar di atas.";
+                    break;
+                case 'TEBAK_SUKU_KATA_H_C':
+                    quizTitle = "Bab 2: Suku Kata 'H-' & 'C-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang mengandung suku kata 'ha-', 'ca-', dll.";
+                    break;
+                case 'TEBAK_SUKU_KATA_K':
+                    quizTitle = "Bab 3: Suku Kata 'K-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang mengandung suku kata 'ka-', 'ki-', 'ku-', 'ke-', atau 'ko-'.";
+                    break;
+                case 'TEBAK_SUKU_KATA_L':
+                    quizTitle = "Bab 4: Suku Kata 'L-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang diawali huruf 'L' (la, li, lu, le, lo).";
+                    break;
+                case 'TEBAK_SUKU_KATA_M':
+                    quizTitle = "Bab 5: Suku Kata 'M-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang diawali huruf 'M' (ma, mi, mu, me, mo).";
+                    break;
+                case 'TEBAK_SUKU_KATA_G':
+                    quizTitle = "Bab 6: Suku Kata 'G-'";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Pilih kata yang diawali huruf 'G' (ga, gi, gu, ge, go).";
+                    break;
+                case 'TEBAK_BAB_7':
+                    quizTitle = "Bab 7: Aku Ingin";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Tebak kata berawalan 'S' atau jenis uang.";
+                    break;
+                case 'TEBAK_BAB_8': // Kuis Baru
+                    quizTitle = "Bab 8: Di Sekitar Rumah";
+                    questionContent = `<div class="text-9xl p-4">${currentQuiz.image}</div>`;
+                    questionHint = "Tebak nama profesi atau arah letak benda.";
+                    break;
+                default:
+                    renderStartScreen();
+                    return;
+            }
+
+            // Acak pilihan jawaban
+            const shuffledOptions = shuffleArray([...currentQuiz.options]);
+
+            gameScreen.innerHTML = `
+                ${renderStatusBar()}
+                <div class="flex justify-start w-full mb-4">
+                    <button id="back-to-menu-quiz" class="flex items-center text-sm font-semibold text-gray-500 hover:text-blue-600 transition">
+                        <i data-lucide="arrow-left" class="w-4 h-4 mr-1"></i> Kembali ke Menu
+                    </button>
+                </div>
+
+                <div class="text-center w-full">
+                    <p class="text-xl font-bold text-gray-700 mb-2">${quizTitle}</p>
+                    <p class="text-sm text-gray-500 mb-2">${questionHint}</p>
+                    <p class="text-xs text-gray-400 mb-6">Soal ${gameState.currentLevel + 1} dari ${gameState.gameProgress.length}</p>
+
+                    <!-- Konten Pertanyaan (Bunyi/Gambar) -->
+                    <div class="flex justify-center items-center w-full h-32 mb-8">
+                        ${questionContent}
+                    </div>
+
+                    <!-- Pilihan Jawaban -->
+                    <div id="options-container" class="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
+                        ${shuffledOptions.map(option => `
+                            <button class="choice-button bg-white text-gray-800 border-2 border-blue-400 py-3 rounded-xl text-lg font-semibold shadow-md hover:bg-blue-100 transition"
+                                data-answer="${option.toLowerCase()}">
+                                ${option}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+            lucide.createIcons();
+            // Tambahkan listener untuk tombol kembali ke menu
+            document.getElementById('back-to-menu-quiz').onclick = () => showModal(
+                "Yakin Ingin Keluar?",
+                "Skor dan progres kuis saat ini tidak akan disimpan. Lanjutkan?",
+                "alert-triangle",
+                "text-yellow-500",
+                () => {
+                    gameState.score = 0;
+                    gameState.lives = 3;
+                    renderStartScreen();
+                },
+                'modal-error animate-error' // String ini sekarang akan diproses dengan benar
+            );
+            attachAnswerListeners(currentQuiz.correct.toLowerCase());
+        };
+
+        /**
+         * Menambahkan listener klik untuk tombol jawaban.
+         */
+        const attachAnswerListeners = (correctAnswer) => {
+            const buttons = document.querySelectorAll('#options-container button');
+            buttons.forEach(button => {
+                button.onclick = (e) => handleAnswer(e.currentTarget, correctAnswer);
+            });
+        };
+
+        /**
+         * Menangani pilihan jawaban dari pengguna, termasuk notifikasi.
+         */
+        const handleAnswer = (selectedButton, correctAnswer) => {
+            document.querySelectorAll('#options-container button').forEach(btn => btn.disabled = true);
+
+            const selectedAnswer = selectedButton.getAttribute('data-answer');
+            const isCorrect = selectedAnswer === correctAnswer;
+
+            if (isCorrect) {
+                // Notifikasi BENAR
+                gameState.score += 10;
+                showModal(
+                    "Luar Biasa!",
+                    "Jawabanmu **BENAR**! Skor +10.",
+                    "star",
+                    "text-green-600",
+                    goToNextLevel,
+                    'modal-success'
+                );
+            } else {
+                // Notifikasi SALAH
+                gameState.lives -= 1;
+                showModal(
+                    "Coba Lagi",
+                    `Kurang tepat. Jawaban yang benar adalah **${correctAnswer}**. Kamu kehilangan 1 hati.`,
+                    "x-circle",
+                    "text-red-600",
+                    goToNextLevel,
+                    'modal-error'
+                );
+            }
+
+            // Highlight jawaban, meskipun modal akan menutupi, ini untuk transisi yang cepat
+            if (isCorrect) {
+                selectedButton.classList.add('bg-green-500', 'text-white', 'scale-105');
+            } else {
+                selectedButton.classList.add('bg-red-500', 'text-white', 'animate-error');
+                const correctBtn = document.querySelector(`[data-answer="${correctAnswer}"]`);
+                if (correctBtn) {
+                    correctBtn.classList.add('bg-green-500', 'text-white');
+                }
+            }
+        };
+
+        /**
+         * Pindah ke level atau set kuis berikutnya, atau layar hasil.
+         */
+        const goToNextLevel = () => {
+            if (gameState.lives <= 0) {
+                // Game Over
+                showModal("Game Selesai!", "Yah, kamu kehabisan 'hati'. Jangan menyerah, coba lagi!", "heart-off", "text-red-500", renderResultScreen);
+                return;
+            }
+
+            gameState.currentLevel++;
+
+            if (gameState.currentLevel >= gameState.gameProgress.length) {
+                // Selesai satu set kuis
+                currentSetIndex++;
+                if (currentSetIndex < currentQuizSessionSets.length) {
+                    // Lanjut ke set kuis berikutnya
+                    const nextSet = currentQuizSessionSets[currentSetIndex];
+                    let setDisplayName = nextSet.includes('BUNYI') ? "Tahap Kata" : "Tahap Berikutnya";
+
+                    showModal(
+                        "Lanjut!",
+                        `Kamu berhasil menyelesaikan tahap ini! Lanjut ke **${setDisplayName}**!`,
+                        "sparkles",
+                        "text-purple-500",
+                        () => startGame(nextSet),
+                        'modal-success'
+                    );
+                } else {
+                    // Selesai semua set kuis
+                    renderResultScreen();
+                }
+            } else {
+                // Lanjut ke soal berikutnya
+                renderQuizScreen();
+            }
+        };
+
+
+        /**
+         * Merender Layar Hasil Akhir.
+         */
+        const renderResultScreen = () => {
+            const isNewHighScore = gameState.score > (window.currentHighScore || 0);
+
+            let highscoreMessage = "";
+            let finalIcon = "trophy";
+            let finalColor = "text-yellow-500";
+
+            if (isNewHighScore) {
+                if (typeof window.saveHighScore === 'function') {
+                    window.saveHighScore(gameState.score);
+                }
+                highscoreMessage = `<p class="text-2xl font-bold text-yellow-600 mt-4 mb-4 animate-bounce">SKOR TERTINGGI BARU!</p>`;
+                finalIcon = "gem";
+                finalColor = "text-red-500";
+            } else {
+                highscoreMessage = `<p class="text-lg text-gray-500 mt-2">Skor Tertinggi Anda sebelumnya adalah ${window.currentHighScore || 0}.</p>`;
+            }
+
+            gameScreen.innerHTML = `
+                <div class="text-center p-4">
+                    <i data-lucide="${finalIcon}" class="w-20 h-20 ${finalColor} mx-auto mb-4 fill-current"></i>
+                    <h2 class="text-3xl font-extrabold text-gray-800 mb-2">Petualangan Selesai!</h2>
+                    <p class="text-xl font-bold text-blue-700">Total Skor Akhir Anda:</p>
+                    <div class="text-7xl font-extrabold text-green-600 my-4">${gameState.score}</div>
+
+                    ${highscoreMessage}
+
+                    <div class="mt-8 space-y-4">
+                        <button id="back-to-menu-button" class="w-full px-10 py-3 bg-blue-600 text-white text-lg font-bold rounded-xl hover:bg-blue-700 transition choice-button transform hover:scale-105">
+                            Kembali ke Menu Utama
+                        </button>
+                    </div>
+                </div>
+            `;
+            lucide.createIcons();
+            document.getElementById('back-to-menu-button').onclick = renderStartScreen;
+        };
+
+        // --- Main Initialization ---
+        window.onload = () => {
+            setTimeout(renderStartScreen, 500);
+        };
+    </script>
+
+</body>
+
+</html>
